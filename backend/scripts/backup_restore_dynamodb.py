@@ -32,7 +32,13 @@ if str(BACKEND_ROOT) not in sys.path:
 
 import boto3
 
-from app.adapters.dynamodb_repo import DEFAULT_TABLE_NAMES, _from_ddb_tree, _to_ddb_tree
+from app.adapters.dynamodb_repo import (
+    DEFAULT_LOCAL_ACCESS_KEY_ID,
+    DEFAULT_LOCAL_SECRET_ACCESS_KEY,
+    DEFAULT_TABLE_NAMES,
+    _from_ddb_tree,
+    _to_ddb_tree,
+)
 from app.config import load_settings
 
 
@@ -72,9 +78,13 @@ def _ddb_resource() -> Any:
     kwargs: dict[str, Any] = {"region_name": settings.aws_region}
     if settings.dynamodb_endpoint:
         kwargs["endpoint_url"] = settings.dynamodb_endpoint
-        kwargs.setdefault("aws_access_key_id", os.environ.get("AWS_ACCESS_KEY_ID", "localAccessKey"))
         kwargs.setdefault(
-            "aws_secret_access_key", os.environ.get("AWS_SECRET_ACCESS_KEY", "localSecretKey")
+            "aws_access_key_id",
+            os.environ.get("AWS_ACCESS_KEY_ID") or DEFAULT_LOCAL_ACCESS_KEY_ID,
+        )
+        kwargs.setdefault(
+            "aws_secret_access_key",
+            os.environ.get("AWS_SECRET_ACCESS_KEY") or DEFAULT_LOCAL_SECRET_ACCESS_KEY,
         )
     return boto3.resource("dynamodb", **kwargs)
 

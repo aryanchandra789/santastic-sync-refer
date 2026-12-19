@@ -81,8 +81,12 @@ DEFAULT_TABLE_NAMES: dict[str, str] = {
 }
 
 
+DEFAULT_LOCAL_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+DEFAULT_LOCAL_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+
 class DynamoDBMultiTableRepository:
-    """AWS DynamoDB and DynamoDB Local multi-table adapter."""
+    """AWS DynamoDB and ExtendDB (local DynamoDB-compatible) multi-table adapter."""
 
     def __init__(
         self,
@@ -131,11 +135,11 @@ class DynamoDBMultiTableRepository:
                 kwargs["endpoint_url"] = settings.dynamodb_endpoint
                 kwargs.setdefault(
                     "aws_access_key_id",
-                    os.environ.get("AWS_ACCESS_KEY_ID", "localAccessKey"),
+                    os.environ.get("AWS_ACCESS_KEY_ID") or DEFAULT_LOCAL_ACCESS_KEY_ID,
                 )
                 kwargs.setdefault(
                     "aws_secret_access_key",
-                    os.environ.get("AWS_SECRET_ACCESS_KEY", "localSecretKey"),
+                    os.environ.get("AWS_SECRET_ACCESS_KEY") or DEFAULT_LOCAL_SECRET_ACCESS_KEY,
                 )
             self._resource = dynamodb_resource or boto3.resource("dynamodb", **kwargs)
             self._client = dynamodb_client or boto3.client("dynamodb", **kwargs)

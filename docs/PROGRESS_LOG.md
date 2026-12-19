@@ -208,6 +208,15 @@ consistently. Current convention: chronological order.
 
 -   `npm --prefix frontend run build` — verified clean TypeScript (`tsc -b`) and Vite production build.
 
+## 2026-12-19 --- Replaced DynamoDB Local with ExtendDB for local environment
+
+### Completed
+
+-   **Replaced DynamoDB Local with ExtendDB in Docker Compose (`infra/docker-compose.yml`):** Swapped `amazon/dynamodb-local` (`:8001`) for `public.ecr.aws/extenddb/extenddb-dev:latest` bound strictly to loopback `127.0.0.1:18080:18080` with persistent volume `extenddb_data:/var/lib/extenddb`, `condition: service_healthy` startup ordering for `api`, and ExtendDB seeded development credentials (`AKIAIOSFODNN7EXAMPLE`).
+-   **Added first-class ExtendDB configuration (`backend/app/config.py`, `backend/.env.example`, `backend/app/adapters/dynamodb_repo.py`, `backend/scripts/backup_restore_dynamodb.py`):** Supported `DB_BACKEND=extenddb` (resolving to the DynamoDB adapter with default endpoint `http://127.0.0.1:18080`) and `EXTENDDB_ENDPOINT`, and aligned local fallback credentials with ExtendDB dev defaults.
+-   **Enhanced local schema initialization & launcher (`backend/scripts/init_dynamodb.py`, `scripts/start-local.ps1`, `.gitignore`):** Updated `init_dynamodb.py` to default to `http://127.0.0.1:18080`, wait for ExtendDB readiness, respect table-name env overrides, and configure 1-year `expires_at` TTLs on `PriorYearParticipantEmails` and `Assignments`; added `-DbBackend extenddb` support (plus `.env` auto-detection) to `scripts/start-local.ps1`.
+-   **Added tests & updated documentation (`backend/tests/test_santastic_sync.py`, `README.md`, `docs/LOCAL_AND_TEAM_RUNBOOK.md`, `docs/STATUS.md`):** Added unit tests for ExtendDB configuration resolution and idempotent 11-table + TTL initialization, and updated local development instructions.
+
 ## Future entries
 
 Use this template:

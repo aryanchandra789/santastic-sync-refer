@@ -12,6 +12,7 @@ import secrets
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DATA_DIR = BACKEND_DIR / "data"
+DEFAULT_EXTENDDB_ENDPOINT = "http://127.0.0.1:18080"
 _EPHEMERAL_DEV_JWT_SECRET = secrets.token_urlsafe(48)
 _PROD_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
 
@@ -65,13 +66,21 @@ def load_settings() -> Settings:
     env = os.environ.get("ENVIRONMENT", "development").strip().lower()
     is_prod = env in _PROD_ENVIRONMENTS
 
-    db_backend = os.environ.get("DB_BACKEND", "dynamodb" if is_prod else "sqlite").strip().lower()
-    if db_backend not in {"sqlite", "dynamodb"}:
-        raise ValueError(f"Unsupported DB_BACKEND '{db_backend}'. Expected 'sqlite' or 'dynamodb'.")
+    raw_db_backend = os.environ.get("DB_BACKEND", "dynamodb" if is_prod else "sqlite").strip().lower()
+    if raw_db_backend not in {"sqlite", "dynamodb", "extenddb"}:
+        raise ValueError(
+            f"Unsupported DB_BACKEND '{raw_db_backend}'. Expected 'sqlite', 'dynamodb', or 'extenddb'."
+        )
+
+    db_backend = "dynamodb" if raw_db_backend == "extenddb" else raw_db_backend
 
     sqlite_default = str(DEFAULT_DATA_DIR / "santastic_sync.db")
     sqlite_path = os.environ.get("SQLITE_PATH", sqlite_default).strip()
-    dynamodb_endpoint = os.environ.get("DYNAMODB_ENDPOINT", "").strip() or None
+    dynamodb_endpoint = (
+        os.environ.get("DYNAMODB_ENDPOINT", "").strip()
+        or os.environ.get("EXTENDDB_ENDPOINT", "").strip()
+        or (DEFAULT_EXTENDDB_ENDPOINT if raw_db_backend == "extenddb" else None)
+    )
 
     aws_region = os.environ.get("AWS_REGION", "ap-south-1").strip()
     # Locked Decision D-033: AWS deployment region must be in Asia (ap-*).

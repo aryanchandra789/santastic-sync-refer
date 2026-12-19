@@ -102,13 +102,15 @@ The deployment outputs four values:
 
 ## Portable container & local development
 
-### Portable Docker stack (`DynamoDB Local` + `FastAPI`)
+### Portable Docker stack (`ExtendDB` + `FastAPI`)
 
 ```powershell
 $env:JWT_SECRET = "<at-least-32-random-characters>"
 docker compose -f infra\docker-compose.yml up --build -d
 backend\.venv\Scripts\python.exe backend\scripts\init_dynamodb.py
 ```
+
+*(ExtendDB listens on loopback `http://127.0.0.1:18080` using `public.ecr.aws/extenddb/extenddb-dev:latest` and implements the DynamoDB wire protocol with SQLite persistence. To start the local host stack directly against ExtendDB, run `powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1 -DbBackend extenddb`.)*
 
 ### Local development & verification
 

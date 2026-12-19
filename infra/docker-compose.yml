@@ -1,12 +1,11 @@
 services:
-  dynamodb-local:
-    image: amazon/dynamodb-local:latest
-    container_name: santastic-sync-dynamodb-local
-    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath /home/dynamodblocal/data"
+  extenddb:
+    image: public.ecr.aws/extenddb/extenddb-dev:latest
+    container_name: santastic-sync-extenddb
     ports:
-      - "127.0.0.1:8001:8000"
+      - "127.0.0.1:18080:18080"
     volumes:
-      - dynamodb_local_data:/home/dynamodblocal/data
+      - extenddb_data:/var/lib/extenddb
 
   api:
     build:
@@ -14,17 +13,20 @@ services:
       dockerfile: Dockerfile
     container_name: santastic-sync-api
     depends_on:
-      - dynamodb-local
+      extenddb:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-production}
       DB_BACKEND: ${DB_BACKEND:-dynamodb}
-      DYNAMODB_ENDPOINT: ${DYNAMODB_ENDPOINT:-http://dynamodb-local:8000}
+      DYNAMODB_ENDPOINT: ${DYNAMODB_ENDPOINT:-http://extenddb:18080}
       AWS_REGION: ${AWS_REGION:-ap-south-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-AKIAIOSFODNN7EXAMPLE}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY}
       AUTH_MODE: ${AUTH_MODE:-local}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (>=32 chars) in shell or .env before starting production container}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
 
 volumes:
-  dynamodb_local_data:
+  extenddb_data:

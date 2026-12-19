@@ -10,7 +10,7 @@ Every developer machine needs:
 - **Python 3.12+** (`python --version`)
 - **Node.js 20+ LTS & npm 10+** (`node --version`, `npm --version`)
 - **Git** (`git --version`)
-- *(Optional, for DynamoDB Local / container testing)* **Docker Desktop** (`docker --version`)
+- *(Optional, for local ExtendDB / container testing)* **Docker Desktop** (`docker --version`)
 - *(Optional, for live AWS deployment)* **AWS CLI v2** and **AWS SAM CLI**
 
 ---
@@ -117,7 +117,11 @@ Open **http://127.0.0.1:8085** in a second browser tab.
 On Windows PowerShell, you can also run the automated launcher script (creates `.venv` and `backend/.env` if missing, builds `frontend/dist`, and opens separate process windows for the backend on `:8000` and frontend on `:5173`):
 
 ```powershell
+# Default zero-Docker local mode (SQLite)
 powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1
+
+# Local ExtendDB mode (starts ExtendDB on 127.0.0.1:18080, initializes 11 tables + TTLs, starts FastAPI + frontend)
+powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1 -DbBackend extenddb
 ```
 
 ---
@@ -144,22 +148,41 @@ Because Santastic Sync enforces **strict single-session security** (no multi-acc
 
 ---
 
-## 7. Running Against DynamoDB Local & Docker
+## 7. Running Against ExtendDB & Docker
 
-To test the exact 11-table **Amazon DynamoDB** adapter locally instead of SQLite:
+To test the exact 11-table **Amazon DynamoDB** adapter locally using **ExtendDB** (`public.ecr.aws/extenddb/extenddb-dev:latest` on `127.0.0.1:18080`) instead of SQLite:
+
+### Option A — Full Docker Compose Stack (`ExtendDB` + Containerized `FastAPI`)
 
 ```powershell
-# 1. Start DynamoDB Local (:8001) + containerized FastAPI (:8000)
+# 1. Start ExtendDB (:18080) + containerized FastAPI (:8000)
 $env:JWT_SECRET = "replace-with-at-least-32-random-characters-for-local-docker"
 docker compose -f infra\docker-compose.yml up --build -d
 
-# 2. Initialize the 11 DynamoDB tables on localhost:8001
-$env:DYNAMODB_ENDPOINT = "http://127.0.0.1:8001"
+# 2. Initialize the 11 DynamoDB tables and 1-year TTLs on localhost:18080
 backend\.venv\Scripts\python.exe backend\scripts\init_dynamodb.py
 
-# 3. Stop containers when finished
+# 3. Stop containers when finished (preserves extenddb_data volume; add -v to wipe)
 docker compose -f infra\docker-compose.yml down
 ```
+
+### Option B — ExtendDB Container + Host-Native FastAPI & Frontend
+
+```powershell
+# 1. Start only the ExtendDB container on 127.0.0.1:18080
+docker compose -f infra\docker-compose.yml up -d extenddb
+
+# 2. Initialize the 11 tables and TTLs
+backend\.venv\Scripts\python.exe backend\scripts\init_dynamodb.py
+
+# 3. Point backend/.env (or shell env) at ExtendDB:
+#    DB_BACKEND=extenddb
+#    DYNAMODB_ENDPOINT=http://127.0.0.1:18080
+#    AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+#    AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+```
+
+*(On Windows, `powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1 -DbBackend extenddb` automates Option B end-to-end.)*
 
 ---
 

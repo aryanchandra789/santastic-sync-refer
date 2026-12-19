@@ -55,7 +55,8 @@ amplify/.config/local-*
 amplify/team-provider-info.json
 
 # Local infrastructure and databases
-dynamodb-local/
+extenddb/
+.extenddb/
 .dynamodb/
 docker-compose.override.yml
 *.sqlite

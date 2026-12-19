@@ -1,7 +1,7 @@
 # Project Status
 
 **Last updated:** 2026-12-19\
-**Overall status:** Production-ready full-stack application with Material Design 3 snowy-white glassmorphic UI, **Bellefair** + **EB Garamond** classic serif typography, custom winter auth scene and subtle contextual post-sign-in backdrops (reindeers pre-draw, Santa on reveal), loading skeletons, transition animations, larger pill controls, member-first UX hierarchy, single-session Amazon Cognito & local auth, 11-table DynamoDB/SQLite adapters (with zero demo data), AWS SAM stack (`infra/template.yaml`), AWS Amplify config (`amplify.yml`), and portable Docker artifacts implemented and verified (`11/11` Pytest suites + clean Vite production bundle); ready for execution of `scripts/deploy-aws.ps1` in the target AWS account.
+**Overall status:** Production-ready full-stack application with Material Design 3 snowy-white glassmorphic UI, **Bellefair** + **EB Garamond** classic serif typography, custom winter auth scene and subtle contextual post-sign-in backdrops (reindeers pre-draw, Santa on reveal), loading skeletons, transition animations, larger pill controls, member-first UX hierarchy, single-session Amazon Cognito & local auth, 11-table DynamoDB/ExtendDB/SQLite adapters (with zero demo data), AWS SAM stack (`infra/template.yaml`), AWS Amplify config (`amplify.yml`), and portable Docker artifacts (`ExtendDB` + `FastAPI`) implemented and verified; ready for execution of `scripts/deploy-aws.ps1` in the target AWS account.
 
 ## 1. Current state
 

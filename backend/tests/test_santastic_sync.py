@@ -1075,3 +1075,70 @@ def test_production_config_enforces_asia_region_and_explicit_settings(
     assert cfg.aws_region == "ap-south-1"
     assert cfg.auth_mode == "cognito"
     assert cfg.db_backend == "dynamodb"
+
+
+def test_extenddb_local_configuration_and_schema_init(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.adapters.dynamodb_repo import DEFAULT_TABLE_NAMES
+    from app.config import DEFAULT_EXTENDDB_ENDPOINT, load_settings
+    from scripts.init_dynamodb import create_tables
+
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("DB_BACKEND", "extenddb")
+    monkeypatch.delenv("DYNAMODB_ENDPOINT", raising=False)
+    monkeypatch.delenv("EXTENDDB_ENDPOINT", raising=False)
+
+    cfg_default = load_settings()
+    assert cfg_default.db_backend == "dynamodb"
+    assert cfg_default.dynamodb_endpoint == DEFAULT_EXTENDDB_ENDPOINT
+
+    monkeypatch.setenv("EXTENDDB_ENDPOINT", "http://127.0.0.1:19090")
+    cfg_custom = load_settings()
+    assert cfg_custom.dynamodb_endpoint == "http://127.0.0.1:19090"
+
+    monkeypatch.setenv("DYNAMODB_ENDPOINT", "http://extenddb:18080")
+    cfg_override = load_settings()
+    assert cfg_override.dynamodb_endpoint == "http://extenddb:18080"
+
+    class _FakeExtendDbClient:
+        def __init__(self) -> None:
+            self.tables: dict[str, dict[str, Any]] = {}
+            self.ttls: dict[str, dict[str, Any]] = {}
+
+        def list_tables(self) -> dict[str, list[str]]:
+            return {"TableNames": sorted(self.tables.keys())}
+
+        def create_table(self, **kwargs: Any) -> dict[str, Any]:
+            name = kwargs["TableName"]
+            assert kwargs["BillingMode"] == "PAY_PER_REQUEST"
+            self.tables[name] = kwargs
+            return {"TableDescription": {"TableName": name}}
+
+        def describe_time_to_live(self, TableName: str) -> dict[str, Any]:
+            spec = self.ttls.get(TableName)
+            status = "ENABLED" if spec and spec.get("Enabled") else "DISABLED"
+            return {"TimeToLiveDescription": {"TimeToLiveStatus": status}}
+
+        def update_time_to_live(
+            self, TableName: str, TimeToLiveSpecification: dict[str, Any]
+        ) -> dict[str, Any]:
+            self.ttls[TableName] = dict(TimeToLiveSpecification)
+            return {"TimeToLiveSpecification": TimeToLiveSpecification}
+
+    fake_client = _FakeExtendDbClient()
+    created_first = create_tables(wait_seconds=0, client=fake_client)
+    assert set(created_first) == set(DEFAULT_TABLE_NAMES.values())
+    assert len(fake_client.tables) == 11
+    assert fake_client.ttls[DEFAULT_TABLE_NAMES["prior_year_emails"]] == {
+        "Enabled": True,
+        "AttributeName": "expires_at",
+    }
+    assert fake_client.ttls[DEFAULT_TABLE_NAMES["assignments"]] == {
+        "Enabled": True,
+        "AttributeName": "expires_at",
+    }
+
+    # Re-running schema initialization must be idempotent
+    created_second = create_tables(wait_seconds=0, client=fake_client)
+    assert created_second == []
