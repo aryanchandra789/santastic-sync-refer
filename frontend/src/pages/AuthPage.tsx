@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, Check, CheckCircle2, KeyRound, Lock, Mail, UserPlus } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, KeyRound, Mail, UserPlus } from 'lucide-react';
 import { AuthWinterBackdrop } from '../components/AuthWinterBackdrop';
 import { AppShell, GlassCard } from '../components/BrandShell';
 import { REMEMBER_ME_DAYS, useAuth } from '../context/AuthContext';
