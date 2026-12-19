@@ -50,6 +50,7 @@ def login(
     return service.login_local_user(
         email=payload.email,
         password=payload.password,
+        remember_me=payload.remember_me,
     )
 
 

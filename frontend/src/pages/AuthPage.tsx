@@ -3,7 +3,7 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, Check, CheckCircle2, KeyRound, Lock, Mail, UserPlus } from 'lucide-react';
 import { AuthWinterBackdrop } from '../components/AuthWinterBackdrop';
 import { AppShell, GlassCard } from '../components/BrandShell';
-import { useAuth } from '../context/AuthContext';
+import { REMEMBER_ME_DAYS, useAuth } from '../context/AuthContext';
 import { CognitoAuthError } from '../lib/cognito';
 
 type AuthView = 'login' | 'signup' | 'confirm' | 'forgot' | 'reset';
@@ -28,6 +28,7 @@ export function AuthPage() {
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +54,7 @@ export function AuthPage() {
 
     try {
       if (view === 'login') {
-        await login(email, password);
+        await login(email, password, rememberMe);
         navigate(returnTo, { replace: true });
       } else if (view === 'signup') {
         const outcome = await signup(email, password, displayName);
@@ -126,10 +127,10 @@ export function AuthPage() {
           {/* Frosted Glassmorphic Auth Card floating over the winter tree & snow scene */}
           <GlassCard elevated className="rounded-3xl! p-7! sm:p-10!">
             <div className="text-center mb-7">
-              <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-sm font-medium bg-white/75 backdrop-blur-sm text-[#2e5a44] border border-[#d5dfe4] mb-4">
+              {/* <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-sm font-medium bg-white/75 backdrop-blur-sm text-[#2e5a44] border border-[#d5dfe4] mb-4">
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                {authMode === 'cognito' ? 'Amazon Cognito Identity' : 'Verified Account Identity'}
-              </span>
+                Private &amp; Secure Account
+              </span> */}
               <h1 className="text-3xl sm:text-[2.35rem] text-[#18221d] leading-tight">
                 {view === 'signup'
                   ? 'Create your account'
@@ -319,6 +320,30 @@ export function AuthPage() {
                           : 'Minimum 8 characters.'}
                       </p>
                     )}
+                  </div>
+                )}
+
+                {view === 'login' && (
+                  <div className="flex items-start gap-3 pt-1">
+                    <input
+                      id="auth-remember-me"
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-[#c3cfd5] accent-[#2e5a44] cursor-pointer"
+                    />
+                    <label
+                      htmlFor="auth-remember-me"
+                      className="text-sm text-[#4c5b54] leading-snug cursor-pointer select-none"
+                    >
+                      <span className="font-semibold text-[#18221d]">
+                        Remember me for {REMEMBER_ME_DAYS} days
+                      </span>
+                      <span className="block text-xs text-[#5d6d66] mt-0.5">
+                        Keeps you signed in across visits on this device. Leave unchecked on shared
+                        devices.
+                      </span>
+                    </label>
                   </div>
                 )}
 

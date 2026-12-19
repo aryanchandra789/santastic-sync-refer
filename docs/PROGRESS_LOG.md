@@ -231,6 +231,21 @@ consistently. Current convention: chronological order.
 -   `backend\.venv\Scripts\python.exe -m pytest backend\tests -v` — 13/13 test suites passed, including multi-user joins on one shared token, duplicate join rejection (`ALREADY_JOINED`), immediate draw-time expiration (`INVITATION_EXPIRED`), and a dedicated DynamoDB unit test covering legacy `used_at: None` items, multi-user joins, and expiration.
 -   `npm --prefix frontend run build` — TypeScript check (`tsc -b`) and Vite production bundle succeeded cleanly.
 
+## 2026-12-20 --- Remember Me persistent sessions (14 days), silent Cognito refresh, login & footer polish
+
+### Completed
+
+-   **Added Remember Me persistent sessions & silent Cognito token refresh (`frontend/src/context/AuthContext.tsx`, `frontend/src/lib/cognito.ts`, `frontend/src/lib/api.ts`, `frontend/src/types.ts`, `infra/template.yaml`, `backend/app/schemas.py`, `backend/app/config.py`, `backend/app/adapters/local_auth.py`, `backend/app/domain/services.py`, `backend/app/api/routes_auth.py`):**
+    -   **Session lifetimes (OWASP ASVS / NIST SP 800-63B):** Standard sessions (unchecked) stay tab-scoped in `sessionStorage` for **8 hours** with no refresh token persisted; Remember Me sessions persist in `localStorage` for an absolute cap of **14 days** backed by Cognito `RefreshTokenValidity: 14` days (`REFRESH_TOKEN_AUTH` silent refresh on startup, tab focus, and `401` retry, re-binding the rotated `jti` via `POST /api/v1/auth/session`) and 14-day local JWTs in local auth mode.
+    -   Fixed unexpected logouts caused by wiping sessions on transient network/5xx errors during `/auth/me` bootstrap and added cross-tab `storage` synchronization.
+    -   Explicit Sign Out still immediately clears both `sessionStorage` and `localStorage`, revokes the backend session (`POST /auth/logout`), and calls Cognito `GlobalSignOut`.
+-   **Updated login page & footer (`frontend/src/pages/AuthPage.tsx`, `frontend/src/components/BrandShell.tsx`):** Added the **Remember me for 14 days** checkbox on the Sign In view, removed `"Amazon Cognito Identity"` copy from the login page (`"Private & Secure Account"`), and replaced developer-spec footer text with real-world footer info.
+
+### Tests
+
+-   `backend\.venv\Scripts\python.exe -m pytest backend\tests -v` — 13/13 test suites passed (including 8-hour standard vs. 14-day Remember Me TTL and single-session revocation assertions).
+-   `npm --prefix frontend run build` — TypeScript check (`tsc -b`) and Vite production bundle succeeded cleanly.
+
 ## Future entries
 
 Use this template:

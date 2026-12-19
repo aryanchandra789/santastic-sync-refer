@@ -178,7 +178,12 @@ class SantasticSyncService:
             "user": self._safe_user_view(user_doc),
         }
 
-    def login_local_user(self, email: str, password: str) -> dict[str, Any]:
+    def login_local_user(
+        self,
+        email: str,
+        password: str,
+        remember_me: bool = False,
+    ) -> dict[str, Any]:
         if self._local_auth is None:
             raise InvalidParticipantDataError("Local sign-in is disabled in Cognito auth mode.")
         try:
@@ -203,16 +208,24 @@ class SantasticSyncService:
             last_revoked_jti=previous_jti or user.get("last_revoked_jti"),
             revoked_at_epoch=now_epoch if previous_jti else user.get("revoked_at_epoch"),
         )
+        ttl_seconds = (
+            self._settings.jwt_remember_me_ttl_seconds
+            if remember_me
+            else self._settings.jwt_ttl_seconds
+        )
         token = self._local_auth.issue_access_token(
             user_id=user["user_id"],
             email_normalized=user["email_normalized"],
             display_name=user["display_name"],
             session_jti=session_jti,
             issued_at_epoch=now_epoch,
+            ttl_seconds=ttl_seconds,
         )
         return {
             "access_token": token,
             "token_type": "Bearer",
+            "expires_in": ttl_seconds,
+            "remember_me": bool(remember_me),
             "user": self._safe_user_view(user),
         }
 

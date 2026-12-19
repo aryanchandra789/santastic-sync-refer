@@ -88,7 +88,7 @@ Resources:
       PreventUserExistenceErrors: ENABLED
       AccessTokenValidity: 8
       IdTokenValidity: 8
-      RefreshTokenValidity: 7
+      RefreshTokenValidity: 14
       TokenValidityUnits:
         AccessToken: hours
         IdToken: hours

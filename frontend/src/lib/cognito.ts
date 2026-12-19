@@ -141,12 +141,13 @@ export async function cognitoSignIn(params: {
   config: CognitoClientConfig;
   email: string;
   password: string;
-}): Promise<{ idToken: string; accessToken: string }> {
+}): Promise<{ idToken: string; accessToken: string; refreshToken?: string }> {
   const res = await callCognito<{
     ChallengeName?: string;
     AuthenticationResult?: {
       IdToken?: string;
       AccessToken?: string;
+      RefreshToken?: string;
     };
   }>(params.config.region, 'InitiateAuth', {
     AuthFlow: 'USER_PASSWORD_AUTH',
@@ -159,9 +160,37 @@ export async function cognitoSignIn(params: {
 
   if (res.ChallengeName || !res.AuthenticationResult?.IdToken || !res.AuthenticationResult?.AccessToken) {
     throw new CognitoAuthError(
-      'Additional account challenge required by Cognito policy.',
+      'Additional account verification is required to sign in.',
       res.ChallengeName || 'ChallengeRequired'
     );
+  }
+
+  return {
+    idToken: res.AuthenticationResult.IdToken,
+    accessToken: res.AuthenticationResult.AccessToken,
+    refreshToken: res.AuthenticationResult.RefreshToken,
+  };
+}
+
+export async function cognitoRefreshSession(params: {
+  config: CognitoClientConfig;
+  refreshToken: string;
+}): Promise<{ idToken: string; accessToken: string }> {
+  const res = await callCognito<{
+    AuthenticationResult?: {
+      IdToken?: string;
+      AccessToken?: string;
+    };
+  }>(params.config.region, 'InitiateAuth', {
+    AuthFlow: 'REFRESH_TOKEN_AUTH',
+    ClientId: params.config.appClientId,
+    AuthParameters: {
+      REFRESH_TOKEN: params.refreshToken,
+    },
+  });
+
+  if (!res.AuthenticationResult?.IdToken || !res.AuthenticationResult?.AccessToken) {
+    throw new CognitoAuthError('Session expired. Please sign in again.', 'NotAuthorizedException');
   }
 
   return {

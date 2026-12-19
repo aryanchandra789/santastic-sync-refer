@@ -78,17 +78,19 @@ class LocalJwtAuthAdapter:
         display_name: str | None = None,
         session_jti: str | None = None,
         issued_at_epoch: int | None = None,
+        ttl_seconds: int | None = None,
     ) -> str:
         now = datetime.now(timezone.utc)
         iat = issued_at_epoch if issued_at_epoch is not None else int(now.timestamp())
         jti = session_jti or str(uuid.uuid4())
+        effective_ttl = ttl_seconds if ttl_seconds is not None else self._ttl_seconds
         payload: dict[str, Any] = {
             "sub": user_id,
             "jti": jti,
             "iss": self._issuer,
             "aud": self._audience,
             "iat": iat,
-            "exp": iat + self._ttl_seconds,
+            "exp": iat + effective_ttl,
             "token_use": "access",
         }
         if email_normalized:

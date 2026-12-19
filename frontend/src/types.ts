@@ -8,6 +8,9 @@ export interface UserProfile {
 export interface AuthSession {
   access_token: string;
   cognito_access_token?: string;
+  refresh_token?: string;
+  remember_me?: boolean;
+  session_expires_at?: number;
   user: UserProfile;
 }
 

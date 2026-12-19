@@ -52,13 +52,13 @@ foreach ($cli in @("aws", "sam")) {
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-$stageRoot = Join-Path $root ".aws-sam\clean-stage"
+# Stage and build in a fresh local temp directory outside OneDrive to avoid Windows
+# read-only attribute / file-lock errors (`[WinError 5] Access is denied`) during `sam build`.
+$workRoot = Join-Path $env:TEMP ("santastic-sync-sam-" + [DateTime]::UtcNow.ToString("yyyyMMdd-HHmmss"))
+$stageRoot = Join-Path $workRoot "clean-stage"
 $stageBackend = Join-Path $stageRoot "backend"
 $stageInfra = Join-Path $stageRoot "infra"
 
-if (Test-Path $stageRoot) {
-    Remove-Item -Recurse -Force $stageRoot
-}
 New-Item -ItemType Directory -Path $stageBackend -Force | Out-Null
 New-Item -ItemType Directory -Path $stageInfra -Force | Out-Null
 
@@ -72,40 +72,58 @@ Get-ChildItem -Path $stageBackend -Include "__pycache__" -Recurse -Directory | R
 Copy-Item -Path (Join-Path $root "infra\template.yaml") -Destination (Join-Path $stageInfra "template.yaml")
 
 $templateFile = Join-Path $stageInfra "template.yaml"
-$buildDir = Join-Path $root ".aws-sam\build"
+$buildDir = Join-Path $workRoot "build"
+$cacheDir = Join-Path $workRoot "cache"
 
-Write-Host "Validating SAM template..."
-& sam validate --template-file $templateFile --region $Region
-if ($LASTEXITCODE -ne 0) { throw "SAM template validation failed." }
-
-Write-Host "Building Lambda deployment artifact..."
-$buildArgs = @("build", "--template-file", $templateFile, "--build-dir", $buildDir)
-if ($UseContainer) {
-    $buildArgs += "--use-container"
-}
-& sam @buildArgs
-if ($LASTEXITCODE -ne 0) { throw "SAM build failed." }
-
-$builtTemplate = Join-Path $buildDir "template.yaml"
-$paramOverrides = @(
-    "EnvironmentName=$EnvironmentName",
-    "AllowedOrigins=$AllowedOrigins",
-    "MaxEventParticipants=$MaxEventParticipants"
-)
-if ($AlertEmail -ne "") {
-    $paramOverrides += "AlertEmail=$AlertEmail"
+# Strip any ReadOnly attributes inherited from OneDrive copies
+Get-ChildItem -Path $stageRoot -Recurse -Force | ForEach-Object {
+    $_.Attributes = $_.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)
 }
 
-Write-Host "Deploying stack '$StackName' to AWS region '$Region'..."
-& sam deploy `
-    --template-file $builtTemplate `
-    --stack-name $StackName `
-    --region $Region `
-    --capabilities CAPABILITY_IAM `
-    --resolve-s3 `
-    --no-fail-on-empty-changeset `
-    --parameter-overrides $paramOverrides
-if ($LASTEXITCODE -ne 0) { throw "SAM deployment failed." }
+Write-Host "Using isolated temp build workspace: $workRoot"
+
+Push-Location $workRoot
+try {
+    Write-Host "Validating SAM template..."
+    & sam validate --template-file $templateFile --region $Region
+    if ($LASTEXITCODE -ne 0) { throw "SAM template validation failed." }
+
+    Write-Host "Building Lambda deployment artifact..."
+    $buildArgs = @(
+        "build",
+        "--template-file", $templateFile,
+        "--build-dir", $buildDir,
+        "--cache-dir", $cacheDir
+    )
+    if ($UseContainer) {
+        $buildArgs += "--use-container"
+    }
+    & sam @buildArgs
+    if ($LASTEXITCODE -ne 0) { throw "SAM build failed." }
+
+    $builtTemplate = Join-Path $buildDir "template.yaml"
+    $paramOverrides = @(
+        "EnvironmentName=$EnvironmentName",
+        "AllowedOrigins=$AllowedOrigins",
+        "MaxEventParticipants=$MaxEventParticipants"
+    )
+    if ($AlertEmail -ne "") {
+        $paramOverrides += "AlertEmail=$AlertEmail"
+    }
+
+    Write-Host "Deploying stack '$StackName' to AWS region '$Region'..."
+    & sam deploy `
+        --template-file $builtTemplate `
+        --stack-name $StackName `
+        --region $Region `
+        --capabilities CAPABILITY_IAM `
+        --resolve-s3 `
+        --no-fail-on-empty-changeset `
+        --parameter-overrides $paramOverrides
+    if ($LASTEXITCODE -ne 0) { throw "SAM deployment failed." }
+} finally {
+    Pop-Location
+}
 
 Write-Host ""
 Write-Host "Deployment succeeded. Configure these environment variables in AWS Amplify Hosting:"

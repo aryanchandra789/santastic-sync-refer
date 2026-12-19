@@ -42,6 +42,7 @@ class Settings:
     max_event_participants: int
     max_wishlist_image_bytes: int
     expose_recipient_location: bool
+    jwt_remember_me_ttl_seconds: int = 14 * 24 * 60 * 60
 
 
 def _load_dotenv_if_present() -> None:
@@ -116,6 +117,9 @@ def load_settings() -> Settings:
     jwt_issuer = os.environ.get("JWT_ISSUER", "santastic-sync").strip()
     jwt_audience = os.environ.get("JWT_AUDIENCE", "santastic-sync-web").strip()
     jwt_ttl_seconds = int(os.environ.get("JWT_TTL_SECONDS", "28800"))
+    jwt_remember_me_ttl_seconds = int(
+        os.environ.get("JWT_REMEMBER_ME_TTL_SECONDS", str(14 * 24 * 60 * 60))
+    )
 
     default_origins = (
         ""
@@ -153,6 +157,7 @@ def load_settings() -> Settings:
         max_event_participants=max_event_participants,
         max_wishlist_image_bytes=max_wishlist_image_bytes,
         expose_recipient_location=expose_recipient_location,
+        jwt_remember_me_ttl_seconds=jwt_remember_me_ttl_seconds,
     )
 
 

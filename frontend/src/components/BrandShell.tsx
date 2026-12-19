@@ -248,11 +248,13 @@ export function AppShell({
         }`}
       >
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2.5">
-          <p>
-            <strong className="font-semibold text-[#18221d]">Santastic Sync</strong> — Complete
-            assignment graphs remain server-only secrets.
+          <p className="text-center sm:text-left">
+            <strong className="font-semibold text-[#18221d]">Santastic Sync</strong>
+            <span> · &copy; {new Date().getFullYear()} Confidential Secret Santa Exchanges.</span>
           </p>
-          <p>No self-draw · Directional prior-year rule · Cross-city pairing</p>
+          <p className="text-center sm:text-right">
+            Built for friends, families &amp; global teams · Private matches &amp; wishlists
+          </p>
         </div>
       </footer>
     </div>

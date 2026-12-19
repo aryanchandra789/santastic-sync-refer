@@ -17,6 +17,13 @@ const API_ORIGIN = IS_ABSOLUTE_BASE ? RAW_API_BASE.replace(/\/api\/v1$/, '') : '
 
 export const SESSION_EXPIRED_EVENT = 'santastic:session-expired';
 
+type TokenRefreshHandler = () => Promise<string | null>;
+let tokenRefreshHandler: TokenRefreshHandler | null = null;
+
+export function setTokenRefreshHandler(handler: TokenRefreshHandler | null): void {
+  tokenRefreshHandler = handler;
+}
+
 export function resolveApiUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) {
     return path;
@@ -55,6 +62,7 @@ export async function apiRequest<T>(
     body?: unknown;
     formData?: FormData;
     suppressSessionExpiredEvent?: boolean;
+    _retriedAfterRefresh?: boolean;
   } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {};
@@ -77,6 +85,24 @@ export async function apiRequest<T>(
   });
 
   if (!resp.ok) {
+    // Transparently refresh and retry once on 401 when a persistent refresh token is available
+    if (
+      resp.status === 401 &&
+      options.token &&
+      !options.suppressSessionExpiredEvent &&
+      !options._retriedAfterRefresh &&
+      tokenRefreshHandler
+    ) {
+      const refreshedToken = await tokenRefreshHandler();
+      if (refreshedToken && refreshedToken !== options.token) {
+        return apiRequest<T>(path, {
+          ...options,
+          token: refreshedToken,
+          _retriedAfterRefresh: true,
+        });
+      }
+    }
+
     let errPayload: {
       error?: {
         code?: string;
@@ -117,12 +143,24 @@ export async function fetchPrivateImageObjectUrl(
   imageUrl: string,
   token: string
 ): Promise<string> {
-  const resp = await fetch(resolveApiUrl(imageUrl), {
+  const url = resolveApiUrl(imageUrl);
+  let resp = await fetch(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
     },
   });
+  if (resp.status === 401 && tokenRefreshHandler) {
+    const refreshedToken = await tokenRefreshHandler();
+    if (refreshedToken && refreshedToken !== token) {
+      resp = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${refreshedToken}`,
+        },
+      });
+    }
+  }
   if (!resp.ok) {
     throw new Error('Private image unavailable');
   }

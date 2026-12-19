@@ -811,17 +811,31 @@ def test_single_session_enforcement_and_server_side_logout_revocation(
         json={"email": "single@domain.org", "password": "StrongPass2026"},
     )
     assert login_2.status_code == 200
+    assert login_2.json()["remember_me"] is False
+    assert login_2.json()["expires_in"] == 3600
     h_session_2 = {"Authorization": f"Bearer {login_2.json()['access_token']}"}
 
     assert client.get("/api/v1/auth/me", headers=h_session_1).status_code == 401
     assert client.get("/api/v1/events", headers=h_session_1).status_code == 401
     assert client.get("/api/v1/auth/me", headers=h_session_2).status_code == 200
 
-    # Server-side logout immediately revokes Session 2
-    logout_res = client.post("/api/v1/auth/logout", headers=h_session_2)
-    assert logout_res.status_code == 200
+    # Remember Me login issues a 14-day persistent token while still rotating single session
+    login_remember = client.post(
+        "/api/v1/auth/login",
+        json={"email": "single@domain.org", "password": "StrongPass2026", "remember_me": True},
+    )
+    assert login_remember.status_code == 200
+    assert login_remember.json()["remember_me"] is True
+    assert login_remember.json()["expires_in"] == 14 * 24 * 60 * 60
+    h_remember = {"Authorization": f"Bearer {login_remember.json()['access_token']}"}
     assert client.get("/api/v1/auth/me", headers=h_session_2).status_code == 401
-    assert client.post("/api/v1/auth/session", headers=h_session_2).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=h_remember).status_code == 200
+
+    # Server-side logout immediately revokes the Remember Me session
+    logout_res = client.post("/api/v1/auth/logout", headers=h_remember)
+    assert logout_res.status_code == 200
+    assert client.get("/api/v1/auth/me", headers=h_remember).status_code == 401
+    assert client.post("/api/v1/auth/session", headers=h_remember).status_code == 401
 
 
 def _b64url_encode(raw: bytes) -> str:
