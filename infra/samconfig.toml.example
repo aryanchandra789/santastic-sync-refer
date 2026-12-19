@@ -1,0 +1,12 @@
+# Copy to infra/samconfig.toml and customize region (must be an Asia AWS region, e.g. ap-south-1)
+# and AllowedOrigins (your AWS Amplify domain) before running `sam deploy`.
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "santastic-sync-prod"
+resolve_s3 = true
+s3_prefix = "santastic-sync-prod"
+region = "ap-south-1"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "EnvironmentName=\"prod\" AllowedOrigins=\"https://main.YOUR_AMPLIFY_APP_ID.amplifyapp.com\" MaxEventParticipants=\"200\""

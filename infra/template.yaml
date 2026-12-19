@@ -1,0 +1,576 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Santastic Sync — Production multi-table DynamoDB, Amazon Cognito User Pool,
+  API Gateway HTTP API (with Cognito JWT Authorizer), and AWS Lambda (FastAPI + Mangum)
+  infrastructure stack (Asia region deployment, Locked Decision D-033).
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment stage identifier.
+  AllowedOrigins:
+    Type: String
+    Description: >
+      Comma-separated allowed frontend CORS origins (for example,
+      https://main.d1234567890.amplifyapp.com).
+  MaxEventParticipants:
+    Type: Number
+    Default: 200
+    MinValue: 3
+    MaxValue: 1000
+    Description: Configurable per-event participant cap (OQ-008).
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address to subscribe to operational & usage CloudWatch alarms.
+
+Rules:
+  EnforceAsiaRegion:
+    Assertions:
+      - Assert:
+          Fn::Contains:
+            - - ap-south-1
+              - ap-south-2
+              - ap-southeast-1
+              - ap-southeast-2
+              - ap-southeast-3
+              - ap-southeast-4
+              - ap-southeast-5
+              - ap-northeast-1
+              - ap-northeast-2
+              - ap-northeast-3
+              - ap-east-1
+            - !Ref AWS::Region
+        AssertDescription: >
+          Locked Decision D-033 requires Santastic Sync to be hosted in an AWS region in Asia (ap-*).
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Globals:
+  Function:
+    Timeout: 28
+    MemorySize: 512
+    Runtime: python3.12
+    Architectures: [x86_64]
+
+Resources:
+  # --- Amazon Cognito Authentication ---
+  CognitoUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub santastic-sync-${EnvironmentName}-users
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: true
+
+  CognitoUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub santastic-sync-${EnvironmentName}-web
+      UserPoolId: !Ref CognitoUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 8
+      IdTokenValidity: 8
+      RefreshTokenValidity: 7
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: days
+      ReadAttributes:
+        - email
+        - email_verified
+        - name
+      WriteAttributes:
+        - email
+        - name
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # --- Multi-Table Amazon DynamoDB Persistence (PAY_PER_REQUEST + PITR + SSE) ---
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-Users
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: email_normalized
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: GSI_UserEmail
+          KeySchema:
+            - AttributeName: email_normalized
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-Events
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+
+  EventParticipantsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-EventParticipants
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+        - AttributeName: user_id
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI_UserMemberships
+          KeySchema:
+            - AttributeName: user_id
+              KeyType: HASH
+            - AttributeName: event_id
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  PriorYearParticipantEmailsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-PriorYearParticipantEmails
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: registry_scope
+          AttributeType: S
+        - AttributeName: email_normalized
+          AttributeType: S
+      KeySchema:
+        - AttributeName: registry_scope
+          KeyType: HASH
+        - AttributeName: email_normalized
+          KeyType: RANGE
+
+  WishlistsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-Wishlists
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+        - AttributeName: owner_user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+        - AttributeName: owner_user_id
+          KeyType: RANGE
+
+  WishlistImagesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-WishlistImages
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: image_id
+          AttributeType: S
+        - AttributeName: chunk_index
+          AttributeType: N
+      KeySchema:
+        - AttributeName: image_id
+          KeyType: HASH
+        - AttributeName: chunk_index
+          KeyType: RANGE
+
+  AssignmentVersionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-AssignmentVersions
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+        - AttributeName: version
+          AttributeType: N
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+        - AttributeName: version
+          KeyType: RANGE
+
+  AssignmentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-Assignments
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: event_id_version
+          AttributeType: S
+        - AttributeName: giver_user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id_version
+          KeyType: HASH
+        - AttributeName: giver_user_id
+          KeyType: RANGE
+
+  RecoveryCasesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-RecoveryCases
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+        - AttributeName: recovery_case_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+        - AttributeName: recovery_case_id
+          KeyType: RANGE
+
+  InvitationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-Invitations
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: token_hash
+          AttributeType: S
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: token_hash
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: GSI_EventInvites
+          KeySchema:
+            - AttributeName: event_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  NotificationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantasticSync-${EnvironmentName}-Notifications
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: recipient_user_id
+          AttributeType: S
+        - AttributeName: created_at_notif_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: recipient_user_id
+          KeyType: HASH
+        - AttributeName: created_at_notif_id
+          KeyType: RANGE
+
+  # --- API Gateway HTTP API + Cognito JWT Authorizer + Lambda FastAPI Backend ---
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: !Split [",", !Ref AllowedOrigins]
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - X-Correlation-Id
+        ExposeHeaders:
+          - X-Correlation-Id
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: CognitoJwtAuthorizer
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: "$request.header.Authorization"
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPool}
+              audience:
+                - !Ref CognitoUserPoolClient
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub santastic-sync-${EnvironmentName}-api
+      CodeUri: ../backend/
+      Handler: lambda_handler.handler
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref EnvironmentName
+          DB_BACKEND: dynamodb
+          AUTH_MODE: cognito
+          COGNITO_USER_POOL_ID: !Ref CognitoUserPool
+          COGNITO_APP_CLIENT_ID: !Ref CognitoUserPoolClient
+          ALLOWED_ORIGINS: !Ref AllowedOrigins
+          MAX_EVENT_PARTICIPANTS: !Ref MaxEventParticipants
+          EXPOSE_RECIPIENT_LOCATION: "false"
+          USERS_TABLE: !Ref UsersTable
+          EVENTS_TABLE: !Ref EventsTable
+          PARTICIPANTS_TABLE: !Ref EventParticipantsTable
+          PRIOR_YEAR_EMAILS_TABLE: !Ref PriorYearParticipantEmailsTable
+          WISHLISTS_TABLE: !Ref WishlistsTable
+          WISHLIST_IMAGES_TABLE: !Ref WishlistImagesTable
+          ASSIGNMENT_VERSIONS_TABLE: !Ref AssignmentVersionsTable
+          ASSIGNMENTS_TABLE: !Ref AssignmentsTable
+          RECOVERY_CASES_TABLE: !Ref RecoveryCasesTable
+          INVITATIONS_TABLE: !Ref InvitationsTable
+          NOTIFICATIONS_TABLE: !Ref NotificationsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref EventsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref EventParticipantsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PriorYearParticipantEmailsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref WishlistsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref WishlistImagesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AssignmentVersionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AssignmentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RecoveryCasesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InvitationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref NotificationsTable
+      Events:
+        # Public unauthenticated endpoints (health, auth config discovery, single-use invite preview, CORS preflight)
+        PublicHealthRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        PublicHealthV1:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        PublicAuthConfigRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /auth/config
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        PublicAuthConfigV1:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/auth/config
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        PublicInvitePreviewRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /invitations/{token}
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        PublicInvitePreviewV1:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/invitations/{token}
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        CorsPreflightRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+        CorsPreflightProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+        # Protected authenticated routes (CognitoJwtAuthorizer enforced by API Gateway + Lambda)
+        ProtectedApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /
+            Method: ANY
+        ProtectedApiGreedy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/santastic-sync-${EnvironmentName}-api
+      RetentionInDays: 30
+
+  # --- Optional Operational & Cost-Guardrail Alarms ---
+  OperationalAlertTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlertEmail
+    Properties:
+      TopicName: !Sub santastic-sync-${EnvironmentName}-alerts
+      Subscription:
+        - Endpoint: !Ref AlertEmail
+          Protocol: email
+
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmName: !Sub santastic-sync-${EnvironmentName}-lambda-errors
+      AlarmDescription: Alerts when the FastAPI Lambda backend records unhandled execution errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref OperationalAlertTopic
+
+  HighInvocationGuardrailAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmName: !Sub santastic-sync-${EnvironmentName}-high-invocation-rate
+      AlarmDescription: Cost guardrail alert for unexpected high Lambda invocation volume.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 25000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref OperationalAlertTopic
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway HTTP API endpoint URL (set as VITE_API_BASE_URL in AWS Amplify)
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  AwsRegion:
+    Description: Deployed Asia AWS Region (set as VITE_COGNITO_REGION in AWS Amplify)
+    Value: !Ref AWS::Region
+  CognitoUserPoolId:
+    Description: Amazon Cognito User Pool ID (set as VITE_COGNITO_USER_POOL_ID in AWS Amplify)
+    Value: !Ref CognitoUserPool
+  CognitoAppClientId:
+    Description: Amazon Cognito Web App Client ID (set as VITE_COGNITO_APP_CLIENT_ID in AWS Amplify)
+    Value: !Ref CognitoUserPoolClient
