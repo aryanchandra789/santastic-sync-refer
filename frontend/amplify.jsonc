@@ -1,0 +1,9 @@
+{
+  "routes": {
+    "/login": { "to": "/index.html" },
+    "/join": { "to": "/index.html" },
+    "/join/:token": { "to": "/index.html" },
+    "/events/new": { "to": "/index.html" },
+    "/events/:eventId": { "to": "/index.html" }
+  }
+}
