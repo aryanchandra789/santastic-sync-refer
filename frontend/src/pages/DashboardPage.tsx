@@ -234,7 +234,7 @@ export function DashboardPage() {
               <h3 className="text-3xl text-[#18221d]">No events joined yet</h3>
               <p className="text-base text-[#4c5b54] max-w-md mx-auto mt-2 mb-7 leading-relaxed">
                 Start a new Secret Santa event for your group (you will be automatically enrolled
-                as a participant) or join an existing circle with a single-use invitation link.
+                as a participant) or join an existing circle with an invitation link.
               </p>
               <Link to="/events/new" className="md-btn-filled">
                 <PlusCircle className="w-5 h-5" aria-hidden="true" />
@@ -353,7 +353,7 @@ export function DashboardPage() {
         <GlassCard className="p-6! sm:p-7!">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h2 className="text-2xl text-[#18221d]">Redeem a single-use invitation</h2>
+              <h2 className="text-2xl text-[#18221d]">Join with an invitation link</h2>
               <p className="text-sm text-[#5d6d66] mt-0.5">
                 Paste the invitation URL or token shared by an event organizer to join immediately.
               </p>

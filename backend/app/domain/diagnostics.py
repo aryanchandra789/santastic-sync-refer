@@ -22,7 +22,7 @@ APPROVED_HUMAN_RESOLUTIONS: list[dict[str, Any]] = [
         "label": "Add a participant",
         "enabled": True,
         "description": (
-            "Generate a new single-use invitation link so a participant in another "
+            "Generate or share an active invitation link so a participant in another "
             "city/country can join and expand valid pairings."
         ),
     },

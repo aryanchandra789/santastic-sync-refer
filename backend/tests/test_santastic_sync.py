@@ -5,7 +5,7 @@ Covers:
      previous-year rule allowing reverse direction, normalized city+country rule
      allowing same city name across different countries, reciprocal pairs allowed).
   2. Prior-year participant email registry enforcement & zero exposure.
-  3. Event creation with automatic organizer enrollment & single-use invitations
+  3. Event creation with automatic organizer enrollment & reusable invitations (expire on draw)
      expiring at draw publication.
   4. Privacy & authorization invariants (organizer zero-secret boundary, non-member
      denial, display-name-only roster, dynamic wishlist & uploaded image access
@@ -293,7 +293,7 @@ def test_directional_previous_year_and_same_city_different_country_draw(
 # ---------------------------------------------------------------------------
 
 
-def test_privacy_boundaries_single_use_invites_and_wishlist_image_revocation(
+def test_privacy_boundaries_reusable_invites_and_wishlist_image_revocation(
     test_env: tuple[TestClient, SQLiteMultiTableRepository],
 ) -> None:
     client, _ = test_env
@@ -316,23 +316,35 @@ def test_privacy_boundaries_single_use_invites_and_wishlist_image_revocation(
     ).json()
     event_id = ev["event_id"]
 
-    used_token = _invite_and_join(client, h_org, event_id, h_p2, "Priya", "London", "GB")
-    _invite_and_join(client, h_org, event_id, h_p3, "Rohan", "Tokyo", "JP")
-    _invite_and_join(client, h_org, event_id, h_p4, "Meera", "Toronto", "CA")
-
-    # Create an extra unused invitation before the draw to test expiration at draw
-    unused_token = client.post(
+    # Reusable invite link: multiple participants can join with the same token until draw runs
+    shared_token = client.post(
         f"/api/v1/events/{event_id}/invitations", headers=h_org
     ).json()["token"]
+    for hdr, name, city, cc in [
+        (h_p2, "Priya", "London", "GB"),
+        (h_p3, "Rohan", "Tokyo", "JP"),
+        (h_p4, "Meera", "Toronto", "CA"),
+    ]:
+        join_resp = client.post(
+            f"/api/v1/invitations/{shared_token}/join",
+            headers=hdr,
+            json={"display_name": name, "city": city, "country_code": cc},
+        )
+        assert join_resp.status_code == 200, join_resp.text
 
-    # Single-use check: reusing `used_token` is rejected
-    reuse_resp = client.post(
-        f"/api/v1/invitations/{used_token}/join",
-        headers=h_outsider,
-        json={"display_name": "Outsider", "city": "Sydney", "country_code": "AU"},
+    # Link remains active and previewable until draw runs
+    preview_resp = client.get(f"/api/v1/invitations/{shared_token}")
+    assert preview_resp.status_code == 200
+    assert preview_resp.json()["status"] == "valid"
+
+    # Duplicate join by an existing member via the same reusable link is rejected
+    dup_resp = client.post(
+        f"/api/v1/invitations/{shared_token}/join",
+        headers=h_p2,
+        json={"display_name": "Priya Again", "city": "London", "country_code": "GB"},
     )
-    assert reuse_resp.status_code == 404
-    assert reuse_resp.json()["error"]["code"] == "INVITATION_INVALID"
+    assert dup_resp.status_code == 409
+    assert dup_resp.json()["error"]["code"] == "ALREADY_JOINED"
 
     # Outsider cannot read event details or roster
     assert client.get(f"/api/v1/events/{event_id}", headers=h_outsider).status_code == 403
@@ -403,9 +415,13 @@ def test_privacy_boundaries_single_use_invites_and_wishlist_image_revocation(
     assert draw_res.status_code == 200
     assert "assignments" not in draw_res.json()
 
-    # Unused invitation link is now expired after the draw!
+    # Shared reusable invitation link expires immediately once the draw is published!
+    exp_preview = client.get(f"/api/v1/invitations/{shared_token}")
+    assert exp_preview.status_code == 410
+    assert exp_preview.json()["error"]["code"] == "INVITATION_EXPIRED"
+
     exp_join = client.post(
-        f"/api/v1/invitations/{unused_token}/join",
+        f"/api/v1/invitations/{shared_token}/join",
         headers=h_outsider,
         json={"display_name": "Outsider", "city": "Sydney", "country_code": "AU"},
     )
@@ -1142,3 +1158,211 @@ def test_extenddb_local_configuration_and_schema_init(
     # Re-running schema initialization must be idempotent
     created_second = create_tables(wait_seconds=0, client=fake_client)
     assert created_second == []
+
+
+def test_dynamodb_reusable_invitation_redemption_and_expiry() -> None:
+    from boto3.dynamodb.types import TypeDeserializer
+    from app.adapters.dynamodb_repo import DEFAULT_TABLE_NAMES, DynamoDBMultiTableRepository
+    from app.config import load_settings
+    from app.errors import AlreadyJoinedError, InvitationExpiredError
+
+    deserializer = TypeDeserializer()
+
+    class _FakeTable:
+        def __init__(self, key_fields: tuple[str, ...]) -> None:
+            self.key_fields = key_fields
+            self.items: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+        def _k(self, item_or_key: dict[str, Any]) -> tuple[Any, ...]:
+            return tuple(item_or_key[f] for f in self.key_fields)
+
+        def put_item(self, Item: dict[str, Any]) -> None:
+            self.items[self._k(Item)] = dict(Item)
+
+        def get_item(self, Key: dict[str, Any]) -> dict[str, Any]:
+            found = self.items.get(self._k(Key))
+            return {"Item": dict(found)} if found is not None else {}
+
+        def query(self, **kwargs: Any) -> dict[str, Any]:
+            # Supports GSI_EventInvites and EventParticipants queries by event_id
+            return {"Items": [dict(v) for v in self.items.values()]}
+
+        def update_item(
+            self,
+            Key: dict[str, Any],
+            UpdateExpression: str,
+            ExpressionAttributeValues: dict[str, Any],
+            **kwargs: Any,
+        ) -> None:
+            row = self.items[self._k(Key)]
+            if ":exp" in ExpressionAttributeValues:
+                row["status"] = ExpressionAttributeValues[":exp"]
+            if ":ts" in ExpressionAttributeValues:
+                row["expires_at"] = ExpressionAttributeValues[":ts"]
+
+    class _FakeResource:
+        def __init__(self) -> None:
+            self.tables = {
+                DEFAULT_TABLE_NAMES["invitations"]: _FakeTable(("token_hash",)),
+                DEFAULT_TABLE_NAMES["events"]: _FakeTable(("event_id",)),
+                DEFAULT_TABLE_NAMES["participants"]: _FakeTable(("event_id", "user_id")),
+            }
+
+        def Table(self, name: str) -> _FakeTable:
+            return self.tables[name]
+
+    class _FakeDdbError(Exception):
+        def __init__(self, reasons: list[dict[str, str]]) -> None:
+            super().__init__("TransactionCanceledException")
+            self.response = {
+                "Error": {"Code": "TransactionCanceledException"},
+                "CancellationReasons": reasons,
+            }
+
+    class _FakeClient:
+        def __init__(self, resource: _FakeResource) -> None:
+            self.resource = resource
+
+        def transact_write_items(self, TransactItems: list[dict[str, Any]]) -> None:
+            reasons: list[dict[str, str]] = []
+            failed = False
+            pending_puts: list[tuple[_FakeTable, dict[str, Any]]] = []
+
+            for op in TransactItems:
+                if "ConditionCheck" in op:
+                    chk = op["ConditionCheck"]
+                    tbl = self.resource.Table(chk["TableName"])
+                    key = {k: deserializer.deserialize(v) for k, v in chk["Key"].items()}
+                    row = tbl.items.get(tbl._k(key))
+                    vals = {
+                        k: deserializer.deserialize(v)
+                        for k, v in chk["ExpressionAttributeValues"].items()
+                    }
+                    expr = chk["ConditionExpression"]
+                    ok = False
+                    if row is not None:
+                        if expr == "#st = :active":
+                            ok = row.get("status") == vals[":active"]
+                        elif expr == "#st IN (:open, :rec)":
+                            ok = row.get("status") in {vals[":open"], vals[":rec"]}
+                    if ok:
+                        reasons.append({"Code": "None"})
+                    else:
+                        reasons.append({"Code": "ConditionalCheckFailed"})
+                        failed = True
+                elif "Put" in op:
+                    put = op["Put"]
+                    tbl = self.resource.Table(put["TableName"])
+                    item = {k: deserializer.deserialize(v) for k, v in put["Item"].items()}
+                    if tbl._k(item) in tbl.items:
+                        reasons.append({"Code": "ConditionalCheckFailed"})
+                        failed = True
+                    else:
+                        reasons.append({"Code": "None"})
+                        pending_puts.append((tbl, item))
+
+            if failed:
+                raise _FakeDdbError(reasons)
+            for tbl, item in pending_puts:
+                tbl.put_item(Item=item)
+
+    fake_resource = _FakeResource()
+    fake_client = _FakeClient(fake_resource)
+    repo = DynamoDBMultiTableRepository(
+        settings=load_settings(),
+        dynamodb_resource=fake_resource,
+        dynamodb_client=fake_client,
+    )
+
+    ev_id = "ev-ddb-01"
+    fake_resource.Table(DEFAULT_TABLE_NAMES["events"]).put_item(
+        Item={"event_id": ev_id, "status": "open", "current_assignment_version": 0}
+    )
+
+    # 1. put_invitation strips None attributes (no NULL `used_at` written to DynamoDB)
+    repo.put_invitation(
+        {
+            "invitation_id": "inv-new",
+            "event_id": ev_id,
+            "token_hash": "hash-new",
+            "created_by": "org-1",
+            "created_at": _future_iso(-1),
+            "expires_at": _future_iso(10),
+            "used_at": None,
+            "status": "active",
+        }
+    )
+    stored_new = fake_resource.Table(DEFAULT_TABLE_NAMES["invitations"]).items[("hash-new",)]
+    assert "used_at" not in stored_new
+
+    # 2. Legacy prod invitation item with explicit `used_at: None` (DynamoDB NULL) ALSO works
+    fake_resource.Table(DEFAULT_TABLE_NAMES["invitations"]).put_item(
+        Item={
+            "invitation_id": "inv-legacy",
+            "event_id": ev_id,
+            "token_hash": "hash-legacy",
+            "created_by": "org-1",
+            "created_at": _future_iso(-1),
+            "expires_at": _future_iso(10),
+            "used_at": None,
+            "status": "active",
+        }
+    )
+
+    # Multiple users join via the same legacy link without error
+    for uid, name in [("u-1", "Tushar"), ("u-2", "Buga")]:
+        repo.redeem_invitation_and_join(
+            token_hash="hash-legacy",
+            participant_item={
+                "event_id": ev_id,
+                "user_id": uid,
+                "display_name_snapshot": name,
+                "email_normalized": f"{uid}@example.com",
+                "city": "City" + uid,
+                "country_code": "IN",
+                "normalized_city_country_key": f"city{uid}|IN",
+                "participant_status": "confirmed",
+            },
+            max_participants=100,
+        )
+
+    assert len(fake_resource.Table(DEFAULT_TABLE_NAMES["participants"]).items) == 2
+    assert repo.get_invitation_by_hash("hash-legacy")["status"] == "active"
+
+    # Duplicate join by same user raises AlreadyJoinedError
+    with pytest.raises(AlreadyJoinedError):
+        repo.redeem_invitation_and_join(
+            token_hash="hash-legacy",
+            participant_item={
+                "event_id": ev_id,
+                "user_id": "u-1",
+                "display_name_snapshot": "Tushar",
+                "email_normalized": "u-1@example.com",
+                "city": "Cityu-1",
+                "country_code": "IN",
+                "normalized_city_country_key": "cityu-1|IN",
+                "participant_status": "confirmed",
+            },
+            max_participants=100,
+        )
+
+    # Expiring event invitations (as done on draw) immediately invalidates all active links
+    repo.expire_event_invitations(ev_id)
+    assert repo.get_invitation_by_hash("hash-legacy")["status"] == "expired"
+    assert repo.get_invitation_by_hash("hash-new")["status"] == "expired"
+
+    with pytest.raises(InvitationExpiredError):
+        repo.redeem_invitation_and_join(
+            token_hash="hash-legacy",
+            participant_item={
+                "event_id": ev_id,
+                "user_id": "u-3",
+                "display_name_snapshot": "Late User",
+                "email_normalized": "u-3@example.com",
+                "city": "Delhi",
+                "country_code": "IN",
+                "normalized_city_country_key": "delhi|IN",
+                "participant_status": "confirmed",
+            },
+            max_participants=100,
+        )

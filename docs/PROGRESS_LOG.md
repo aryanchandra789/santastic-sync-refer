@@ -217,6 +217,20 @@ consistently. Current convention: chronological order.
 -   **Enhanced local schema initialization & launcher (`backend/scripts/init_dynamodb.py`, `scripts/start-local.ps1`, `.gitignore`):** Updated `init_dynamodb.py` to default to `http://127.0.0.1:18080`, wait for ExtendDB readiness, respect table-name env overrides, and configure 1-year `expires_at` TTLs on `PriorYearParticipantEmails` and `Assignments`; added `-DbBackend extenddb` support (plus `.env` auto-detection) to `scripts/start-local.ps1`.
 -   **Added tests & updated documentation (`backend/tests/test_santastic_sync.py`, `README.md`, `docs/LOCAL_AND_TEAM_RUNBOOK.md`, `docs/STATUS.md`):** Added unit tests for ExtendDB configuration resolution and idempotent 11-table + TTL initialization, and updated local development instructions.
 
+## 2026-12-19 --- Fixed production DynamoDB invitation bug & switched to reusable invitation links (expire on draw)
+
+### Completed
+
+-   **Fixed production DynamoDB invitation redemption failure (`backend/app/adapters/dynamodb_repo.py`):** Removed the broken `attribute_not_exists(used_at)` condition (which always failed in DynamoDB because `create_invitation_record` wrote `"used_at": None` as an explicit `NULL` attribute), stripped `None` attributes in `put_invitation`, and added paginated queries (`LastEvaluatedKey`) for `list_invitations_for_event` and `expire_event_invitations`.
+-   **Switched to reusable multi-use invitation links valid until draw with zero DB schema changes (`backend/app/adapters/dynamodb_repo.py`, `backend/app/adapters/sqlite_repo.py`, `backend/app/domain/services.py`, `backend/assignment_and_repair_engine.py`, `backend/app/errors.py`, `backend/app/domain/diagnostics.py`):** Per product owner decision updating `D-028`, invitation links remain `active` for multiple participants to join until the draw runs (or the event is cancelled / `expires_at` passes), when all active invitations expire immediately. In DynamoDB, joins use non-conflicting `ConditionCheck` on `Invitations` (`status = 'active'`) and `Events` (`status IN ('open', 'recovery_needed')`) paired with `Put` on `EventParticipants` (`attribute_not_exists(user_id)`), preventing concurrent join contention and post-draw race conditions while keeping previously generated prod links working immediately.
+-   **Updated frontend copy (`frontend/src/pages/EventWorkspacePage.tsx`, `JoinEventPage.tsx`, `DashboardPage.tsx`, `CreateEventPage.tsx`):** Updated invitation UI labels and helper text from single-use to reusable-until-draw wording.
+-   **Updated documentation (`docs/DECISIONS.md`, `docs/STATUS.md`, `docs/PROGRESS_LOG.md`):** Recorded the `D-028` update.
+
+### Tests
+
+-   `backend\.venv\Scripts\python.exe -m pytest backend\tests -v` — 13/13 test suites passed, including multi-user joins on one shared token, duplicate join rejection (`ALREADY_JOINED`), immediate draw-time expiration (`INVITATION_EXPIRED`), and a dedicated DynamoDB unit test covering legacy `used_at: None` items, multi-user joins, and expiration.
+-   `npm --prefix frontend run build` — TypeScript check (`tsc -b`) and Vite production bundle succeeded cleanly.
+
 ## Future entries
 
 Use this template:

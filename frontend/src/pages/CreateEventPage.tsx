@@ -306,7 +306,7 @@ export function CreateEventPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-5 border-t border-[#d5dfe4]/80">
               <div className="flex items-center gap-2 text-sm text-[#5d6d66]">
                 <ShieldCheck className="w-4 h-4 text-[#2e5a44] shrink-0" aria-hidden="true" />
-                <span>Next: generate single-use invitation links for participants.</span>
+                <span>Next: generate shareable invitation links valid until the draw runs.</span>
               </div>
               <button type="submit" disabled={submitting} className="md-btn-filled shrink-0">
                 {submitting ? 'Creating Event…' : 'Create Event & Enroll'}

@@ -102,7 +102,7 @@ class RecoveryInProgressError(AppError):
 
 
 class InvitationInvalidError(AppError):
-    def __init__(self, message: str = "This invitation link is invalid or has already been used.") -> None:
+    def __init__(self, message: str = "This invitation link is invalid or no longer active.") -> None:
         super().__init__("INVITATION_INVALID", message, http_status=404)
 
 

@@ -250,7 +250,7 @@ export function EventWorkspacePage() {
       setConfirmingDraw(false);
       setFeedback({
         kind: 'success',
-        text: `Draw version ${res.assignment_version} validated and published for ${res.participant_count} active participants. Unused invitations have expired.`,
+        text: `Draw version ${res.assignment_version} validated and published for ${res.participant_count} active participants. Active invitation links have expired.`,
       });
       await loadWorkspace();
       setActiveTab('assignment');
@@ -1405,7 +1405,7 @@ export function EventWorkspacePage() {
                       <p className="font-heading text-4xl text-[#18221d] tabular-nums">
                         {event.organizer_operations?.invitation_counts.active ?? 0}
                       </p>
-                      <p className="text-sm text-[#5d6d66] font-medium mt-1">Unused Invites</p>
+                      <p className="text-sm text-[#5d6d66] font-medium mt-1">Active Invites</p>
                     </div>
                     <div className="p-4 rounded-xl md-tonal-surface">
                       <p className="font-heading text-4xl text-[#18221d] tabular-nums">
@@ -1449,7 +1449,7 @@ export function EventWorkspacePage() {
                         <div className="p-5 rounded-xl md-tonal-surface border-[#2e5a44]/30! space-y-4">
                           <p className="text-base text-[#18221d] leading-relaxed">
                             <strong className="font-semibold">Confirm draw publication:</strong>{' '}
-                            All unused single-use invitation links will expire immediately,
+                            All active invitation links will expire immediately,
                             participant city and country fields will lock, and each active
                             participant will privately receive only their own match.
                           </p>
@@ -1479,15 +1479,16 @@ export function EventWorkspacePage() {
                   )}
                 </GlassCard>
 
-                {/* Single-Use Manual Invitation Link Generator (D-017 & D-028) */}
+                {/* Reusable Manual Invitation Link Generator (D-017 & D-028) */}
                 <GlassCard className="space-y-4">
                   <h2 className="text-2xl text-[#18221d] flex items-center gap-2">
                     <Ticket className="w-5 h-5 text-[#2e5a44]" aria-hidden="true" />
-                    <span>Single-Use Invites</span>
+                    <span>Invitation Links</span>
                   </h2>
                   <p className="text-sm text-[#5d6d66] leading-relaxed">
-                    Create one distinct link per invitee and share it manually. Each link works once
-                    and expires automatically when the draw runs.
+                    Generate a shareable link and send it to your group. Multiple participants can
+                    join using the same link until the draw runs, when all active links expire
+                    immediately.
                   </p>
 
                   {event.status === 'open' || event.status === 'recovery_needed' ? (
@@ -1508,12 +1509,12 @@ export function EventWorkspacePage() {
                   {latestCreatedInvite && (
                     <div className="p-4 rounded-xl bg-white/75 backdrop-blur-sm border border-[#2e5a44]/25 space-y-3">
                       <p className="text-xs font-semibold text-[#2e5a44] uppercase tracking-wider">
-                        Share this single-use link (shown once):
+                        Share this invite link (valid until the draw runs; token shown once):
                       </p>
                       <input
                         type="text"
                         readOnly
-                        aria-label="Generated single-use invitation link"
+                        aria-label="Generated invitation link"
                         value={fullInviteUrl}
                         className="md-input min-h-[42px]! py-2! px-3! text-sm! font-mono!"
                       />
@@ -1597,8 +1598,8 @@ export function EventWorkspacePage() {
                           1. Add a participant
                         </p>
                         <p className="text-sm text-[#5d6d66] mt-1 leading-relaxed">
-                          Generate a new single-use invitation link for someone in another city or
-                          country, then run the draw once they join.
+                          Share an active invitation link (or generate a new one) for someone in
+                          another city or country, then run the draw once they join.
                         </p>
                       </div>
                       {(event.status === 'open' || event.status === 'recovery_needed') && (

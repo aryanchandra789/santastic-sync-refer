@@ -47,7 +47,7 @@
                                                   revocation, Cognito RS256
                                                   JWKS, chunked DynamoDB
                                                   images, Mangum Lambda
-                                                  handler (11/11 Pytest
+                                                  handler (13/13 Pytest
                                                   suites passed; zero demo
                                                   data)
 

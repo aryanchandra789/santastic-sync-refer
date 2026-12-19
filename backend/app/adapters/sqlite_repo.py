@@ -683,7 +683,6 @@ class SQLiteMultiTableRepository:
         participant_item: dict[str, Any],
         max_participants: int,
     ) -> None:
-        now = _utc_now_iso()
         with self._write_tx() as conn:
             inv = conn.execute(
                 "SELECT * FROM invitations WHERE token_hash = ?",
@@ -693,8 +692,8 @@ class SQLiteMultiTableRepository:
                 raise InvitationInvalidError()
             if inv["status"] == "expired":
                 raise InvitationExpiredError()
-            if inv["status"] != "active" or inv["used_at"] is not None:
-                raise InvitationInvalidError("This single-use invitation link has already been used.")
+            if inv["status"] != "active":
+                raise InvitationInvalidError("This invitation link is no longer active.")
 
             ev = conn.execute(
                 "SELECT * FROM events WHERE event_id = ?",
@@ -734,17 +733,6 @@ class SQLiteMultiTableRepository:
             ).fetchone()
             if active_count_row and int(active_count_row["cnt"]) >= max_participants:
                 raise EventNotOpenError("This event has reached its configured participant limit.")
-
-            cur = conn.execute(
-                """
-                UPDATE invitations
-                SET status = 'used', used_at = ?, used_by_user_id = ?
-                WHERE token_hash = ? AND status = 'active' AND used_at IS NULL
-                """,
-                (now, participant_item["user_id"], token_hash),
-            )
-            if cur.rowcount != 1:
-                raise InvitationInvalidError("This single-use invitation link has already been used.")
 
             self._insert_participant_row(conn, participant_item)
 

@@ -481,19 +481,36 @@ class DynamoDBMultiTableRepository:
 
     # --- Invitations ---
     def put_invitation(self, invitation_item: dict[str, Any]) -> None:
-        self._table("invitations").put_item(Item=_to_ddb_tree(invitation_item))
+        item = {
+            k: v
+            for k, v in _to_ddb_tree(invitation_item).items()
+            if v is not None
+        }
+        self._table("invitations").put_item(Item=item)
 
     def get_invitation_by_hash(self, token_hash: str) -> dict[str, Any] | None:
         item = self._table("invitations").get_item(Key={"token_hash": token_hash}).get("Item")
         return _from_ddb_tree(item) if item else None
 
-    def list_invitations_for_event(self, event_id: str) -> list[dict[str, Any]]:
+    def _query_event_invitations_raw(self, event_id: str) -> list[dict[str, Any]]:
         from boto3.dynamodb.conditions import Key
 
-        resp = self._table("invitations").query(
-            IndexName="GSI_EventInvites",
-            KeyConditionExpression=Key("event_id").eq(event_id),
-        )
+        table = self._table("invitations")
+        rows: list[dict[str, Any]] = []
+        kwargs: dict[str, Any] = {
+            "IndexName": "GSI_EventInvites",
+            "KeyConditionExpression": Key("event_id").eq(event_id),
+        }
+        while True:
+            resp = table.query(**kwargs)
+            rows.extend(resp.get("Items", []))
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kwargs["ExclusiveStartKey"] = last_key
+        return rows
+
+    def list_invitations_for_event(self, event_id: str) -> list[dict[str, Any]]:
         items = [
             {
                 "invitation_id": r["invitation_id"],
@@ -503,7 +520,7 @@ class DynamoDBMultiTableRepository:
                 "used_at": r.get("used_at"),
                 "status": r["status"],
             }
-            for r in resp.get("Items", [])
+            for r in self._query_event_invitations_raw(event_id)
         ]
         items.sort(key=lambda i: str(i.get("created_at", "")), reverse=True)
         return items
@@ -521,8 +538,8 @@ class DynamoDBMultiTableRepository:
             raise InvitationInvalidError()
         if inv["status"] == "expired":
             raise InvitationExpiredError()
-        if inv["status"] != "active" or inv.get("used_at") is not None:
-            raise InvitationInvalidError("This single-use invitation link has already been used.")
+        if inv["status"] != "active":
+            raise InvitationInvalidError("This invitation link is no longer active.")
 
         ev = self.get_event(inv["event_id"])
         if not ev:
@@ -553,7 +570,6 @@ class DynamoDBMultiTableRepository:
         if active_count >= max_participants:
             raise EventNotOpenError("This event has reached its configured participant limit.")
 
-        now = _utc_now_iso()
         serializer = TypeSerializer()
         p_copy = dict(participant_item)
         p_copy.setdefault("previous_year_data_expires_at", _now_epoch() + 365 * 24 * 60 * 60)
@@ -567,17 +583,23 @@ class DynamoDBMultiTableRepository:
             self._client.transact_write_items(
                 TransactItems=[
                     {
-                        "Update": {
+                        "ConditionCheck": {
                             "TableName": self._table_names["invitations"],
                             "Key": {"token_hash": {"S": token_hash}},
-                            "UpdateExpression": "SET #st = :used, used_at = :ts, used_by_user_id = :uid",
-                            "ConditionExpression": "#st = :active AND attribute_not_exists(used_at)",
+                            "ConditionExpression": "#st = :active",
+                            "ExpressionAttributeNames": {"#st": "status"},
+                            "ExpressionAttributeValues": {":active": {"S": "active"}},
+                        }
+                    },
+                    {
+                        "ConditionCheck": {
+                            "TableName": self._table_names["events"],
+                            "Key": {"event_id": {"S": inv["event_id"]}},
+                            "ConditionExpression": "#st IN (:open, :rec)",
                             "ExpressionAttributeNames": {"#st": "status"},
                             "ExpressionAttributeValues": {
-                                ":used": {"S": "used"},
-                                ":active": {"S": "active"},
-                                ":ts": {"S": now},
-                                ":uid": {"S": participant_item["user_id"]},
+                                ":open": {"S": "open"},
+                                ":rec": {"S": "recovery_needed"},
                             },
                         }
                     },
@@ -592,20 +614,33 @@ class DynamoDBMultiTableRepository:
             )
         except Exception as exc:
             if _is_ddb_condition_failure(exc):
-                raise InvitationInvalidError(
-                    "This single-use invitation link has already been used."
-                ) from exc
+                resp = getattr(exc, "response", None) or {}
+                reasons = resp.get("CancellationReasons") or []
+                if len(reasons) >= 3 and (reasons[2] or {}).get("Code") == "ConditionalCheckFailed":
+                    raise AlreadyJoinedError() from exc
+                if len(reasons) >= 2 and (reasons[1] or {}).get("Code") == "ConditionalCheckFailed":
+                    raise InvitationExpiredError(
+                        "Invitations expire once the draw is published."
+                    ) from exc
+                if len(reasons) >= 1 and (reasons[0] or {}).get("Code") == "ConditionalCheckFailed":
+                    latest_inv = self.get_invitation_by_hash(token_hash)
+                    if latest_inv and latest_inv.get("status") == "expired":
+                        raise InvitationExpiredError() from exc
+                    raise InvitationInvalidError("This invitation link is no longer active.") from exc
+
+                if self.get_participant(inv["event_id"], participant_item["user_id"]):
+                    raise AlreadyJoinedError() from exc
+                latest_ev = self.get_event(inv["event_id"])
+                if not latest_ev or latest_ev.get("status") not in {"open", "recovery_needed"}:
+                    raise InvitationExpiredError(
+                        "Invitations expire once the draw is published."
+                    ) from exc
+                raise InvitationExpiredError() from exc
             raise
 
     def expire_event_invitations(self, event_id: str) -> None:
-        from boto3.dynamodb.conditions import Key
-
-        resp = self._table("invitations").query(
-            IndexName="GSI_EventInvites",
-            KeyConditionExpression=Key("event_id").eq(event_id),
-        )
         now = _utc_now_iso()
-        for inv in resp.get("Items", []):
+        for inv in self._query_event_invitations_raw(event_id):
             if inv.get("status") == "active":
                 try:
                     self._table("invitations").update_item(

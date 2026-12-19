@@ -67,7 +67,7 @@ export function JoinEventPage() {
           setPreviewError(
             err instanceof Error
               ? err.message
-              : 'This invitation link is invalid, already used, or expired.'
+              : 'This invitation link is invalid or has expired.'
           );
         }
       } finally {
@@ -132,7 +132,8 @@ export function JoinEventPage() {
                   Join a Secret Santa Event
                 </h1>
                 <p className="text-base text-[#4c5b54] mt-1">
-                  Each invitation link is single-use and expires automatically when the draw runs.
+                  Invitation links can be shared with multiple participants and expire immediately
+                  when the draw runs.
                 </p>
               </div>
             </div>
@@ -170,7 +171,7 @@ export function JoinEventPage() {
                 <h1 className="text-2xl text-[#5c171a]">Invitation Unavailable</h1>
                 <p className="text-base text-[#18221d] mt-1.5 leading-relaxed">
                   {previewError ||
-                    'This invitation link is invalid, has already been redeemed, or expired when the draw ran.'}
+                    'This invitation link is invalid or expired when the draw ran.'}
                 </p>
                 <div className="mt-6 flex flex-wrap gap-3">
                   <Link to="/join" className="md-btn-filled">
@@ -189,7 +190,7 @@ export function JoinEventPage() {
             <GlassCard>
               <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-sm font-medium bg-[#dfece5]/85 text-[#143324] mb-3">
                 <Ticket className="w-3.5 h-3.5" aria-hidden="true" />
-                Valid Single-Use Invitation
+                Valid Event Invitation
               </span>
               <h1 className="text-3xl sm:text-4xl text-[#18221d] leading-snug">
                 {preview.event_name}

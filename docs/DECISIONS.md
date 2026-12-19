@@ -93,8 +93,10 @@ requires a decision or verification.
                           date; delivery deadline, draw date, and
                           exchange date fields are omitted.
 
-  D-028                   Invitation links are single-use and expire   LOCKED
-                          when the draw is performed.
+  D-028                   Invitation links are reusable across         LOCKED
+                          multiple participants and expire immediately
+                          when the draw is performed (updated
+                          2026-12-19 per product owner instruction).
 
   D-029                   Previous-year recipient email is optional;   LOCKED
                           when provided, verify it against the private

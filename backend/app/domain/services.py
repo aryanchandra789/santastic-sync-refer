@@ -687,7 +687,7 @@ class SantasticSyncService:
         }
 
     # ------------------------------------------------------------------
-    # Single-Use Invitations & Join Flow
+    # Multi-Use Invitations & Join Flow (expire immediately on draw)
     # ------------------------------------------------------------------
 
     def create_invitation(
@@ -744,8 +744,8 @@ class SantasticSyncService:
 
         if inv["status"] == "expired" or ev["status"] not in {"open", "recovery_needed"}:
             raise InvitationExpiredError("This invitation link has expired.")
-        if inv["status"] != "active" or inv.get("used_at") is not None:
-            raise InvitationInvalidError("This single-use invitation link has already been used.")
+        if inv["status"] != "active":
+            raise InvitationInvalidError("This invitation link is no longer active.")
 
         if not verify_invitation_token(raw_token.strip(), inv, event_drawn=False):
             raise InvitationExpiredError("This invitation link has expired.")

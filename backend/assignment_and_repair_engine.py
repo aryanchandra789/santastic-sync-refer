@@ -914,11 +914,11 @@ def create_invitation_record(
     created_at: Optional[str] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """
-    Creates a single-use `Invitation` record aligned with DATA_MODEL.md:
+    Creates a reusable `Invitation` record aligned with DATA_MODEL.md:
       - Returns `(raw_token, invitation_record)`.
       - `raw_token` is sent once in the invite link and NEVER persisted.
-      - `invitation_record` stores only `token_hash` and sets `expires_at`
-        to the event draw time.
+      - `invitation_record` stores only `token_hash` and remains active for
+        multiple participants until the event draw runs (or `expires_at`).
     """
     raw_token = generate_invite_token()
     record = {
@@ -948,17 +948,15 @@ def verify_invitation_token(
     event_drawn: bool = False,
 ) -> bool:
     """
-    Verifies a single-use invitation link against its stored `Invitation` record:
+    Verifies a reusable invitation link against its stored `Invitation` record:
       1. Event has not yet been drawn (`event_drawn` is False).
-      2. Record status is `"active"` and `used_at` is None.
+      2. Record status is `"active"`.
       3. Current UTC time is strictly before `expires_at`.
       4. Constant-time comparison of SHA-256 token hashes succeeds.
     """
     if event_drawn:
         return False
     if invitation_record.get("status") != INVITATION_STATUS_ACTIVE:
-        return False
-    if invitation_record.get("used_at") is not None:
         return False
 
     stored_hash = str(invitation_record.get("token_hash", "")).strip()
