@@ -5,5 +5,11 @@
     "build": "npm run build",
     "output_directory": "dist"
   },
-  "spa_fallback": "/index.html"
+  "spa_fallback": "/index.html",
+  "routes": {
+    "/login": { "to": "/index.html", "status": 200 },
+    "/join": { "to": "/index.html", "status": 200 },
+    "/join/*": { "to": "/index.html", "status": 200 },
+    "/events/*": { "to": "/index.html", "status": 200 }
+  }
 }
