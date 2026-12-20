@@ -1,7 +1,7 @@
 # Santastic Sync
 
-> **Live AWS App:** `[TODO: Replace with live AWS Amplify URL — e.g. https://main.<app-id>.amplifyapp.com]`  
-> **YouTube Demo:** `[TODO: Replace with YouTube demo URL — e.g. https://youtu.be/<video-id>]`
+> **Live AWS App:** `https://santastic-sync.amplify.app`  
+> **YouTube Demo:** `https://youtu.be/Lg7sw6bcJFo`
 
 **A privacy-first, disruption-resilient Secret Santa platform for geographically distributed groups.**
 
